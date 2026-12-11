@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>악보 코드 전조기</title>
-<meta name="claude:search" content="악보 이미지를 올리면 브라우저 안의 OCR로 코드 심볼을 찾아 원하는 키로 전조해 같은 자리에 다시 그려 주는 도구입니다. 조표의 ♯·♭ 개수를 읽어 원래 키를 자동으로 맞추고, 가사 줄은 건너뛰고, 새 코드는 음표와 겹치지 않게 맞추며, 기타 카포 위치와 폼을 계산해 악보 위에 표시합니다. 악보에서 빠진 코드를 누르면 그 자리를 읽어 추가하고, 인식된 코드를 누르면 지울지 묻습니다. 바뀐 코드 옆에는 화면에서만 빨간 별표가 붙고, 코드 목록은 접어 둘 수 있으며 페이지 탭은 지울 수 있습니다. 결과는 PNG나 PDF로 저장합니다. 흰 오선지 위에 파란 연필로 고친 듯한 모습의 코드 트랜스포저, 리드시트 전조 앱입니다.">
+<meta name="claude:search" content="악보 이미지를 올리면 브라우저 안의 OCR로 코드 심볼을 찾아 원하는 키로 전조해 같은 자리에 다시 그려 주는 도구입니다. 조표의 ♯·♭ 개수를 읽어 원래 키를 자동으로 맞추고, 가사 줄은 건너뛰고, 새 코드는 음표와 겹치지 않게 맞추며, 기타 카포 위치와 폼을 계산해 악보 위에 표시합니다. 바뀐 코드는 끌어서 옮길 수 있고, 빠진 코드는 그 자리를 눌러 직접 입력하며, 인식된 코드를 누르면 지울지 묻습니다. 바뀐 코드 옆에는 화면에서만 빨간 별표가 붙고, 코드 목록은 접어 둘 수 있으며 페이지 탭은 지울 수 있습니다. 결과는 PNG나 PDF로 저장합니다. 흰 오선지 위에 파란 연필로 고친 듯한 모습의 코드 트랜스포저, 리드시트 전조 앱입니다.">
 <meta name="description" content="악보 이미지 속 코드만 찾아 원하는 키로 바꿔 주는 무료 웹 앱. 조표로 키 자동 인식, 기타 카포 계산, PNG·PDF 저장. AI 토큰 없이 브라우저에서 작동합니다.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="악보 코드 전조기">
@@ -108,7 +108,7 @@ h1 span{color:var(--pen)}
         <button id="vRes" aria-pressed="true">전조 결과</button>
         <button id="vEdit" aria-pressed="false">인식 확인</button>
       </div>
-      <button id="addBtn" aria-pressed="false" title="악보 위를 드래그해 코드 영역을 직접 지정">+ 영역 직접 지정</button>
+      <button id="addBtn" aria-pressed="false" title="악보 위를 드래그해 코드를 넣을 영역을 지정">+ 영역 직접 지정</button>
     </div>
     <div class="stage" id="stage">
       <div class="drop" id="drop">
@@ -120,7 +120,7 @@ h1 span{color:var(--pen)}
       <div class="pop" id="pop" role="dialog" aria-live="polite" hidden></div>
       <div class="status" id="status"><span id="stTxt"></span><i id="stBar"></i></div>
     </div>
-    <p class="hint" id="hint">악보에서 <b>인식 안 된 코드를 누르면</b> 그 자리를 바로 읽어 추가하고, <b>인식된 코드를 누르면</b> 지울지 물어봅니다. ‘인식 확인’에서 초록 박스는 바꿀 코드, 회색은 건너뛸 항목, 빨강은 코드로 읽히지 않은 글자예요.</p>
+    <p class="hint" id="hint">‘전조 결과’에서 <b>바뀐 코드를 끌면</b> 자리를 옮길 수 있고, <b>코드를 누르면</b> 지울지 물어봅니다. <b>빠진 코드 자리를 누르면</b> 코드를 직접 입력해 넣을 수 있어요. ‘인식 확인’에서 초록 박스는 바꿀 코드, 회색은 건너뛸 항목, 빨강은 코드로 읽히지 않은 글자예요.</p>
   </section>
 
 <style>
@@ -348,11 +348,14 @@ function paint(c, p, mode, screen = true) {
     let tw = c.measureText(t).width, sx = 1;
     if (tw > room) { sx = Math.max(.72, room / tw); if (tw * sx > room) { fs *= room / (tw * sx); setF(); tw = c.measureText(t).width; } }
     c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = S.ink;
-    c.save(); c.translate(it.x0, it.y0 + cap); c.scale(sx, 1); c.fillText(t, 0, 0); c.restore();
+    const dx = it.dx || 0, dy = it.dy || 0;      // where the person dragged the new chord to
+    c.save(); c.translate(it.x0 + dx, it.y0 + cap + dy); c.scale(sx, 1); c.fillText(t, 0, 0); c.restore();
+    it.shown = {x0: it.x0 + dx, y0: it.y0 + dy - cap * .1, x1: it.x0 + dx + tw * sx, y1: it.y0 + dy + cap * 1.15};
     if (screen && t !== norm(it.text)) {          // on-screen marker for a changed chord; never drawn into downloads
       c.save(); c.fillStyle = '#e0362b'; c.font = `700 ${(cap * 1.1).toFixed(1)}px Arial,sans-serif`;
-      c.fillText('*', it.x0 + tw * sx + cap * .12, it.y0 + cap * .75); c.restore();
+      c.fillText('*', it.x0 + dx + tw * sx + cap * .12, it.y0 + dy + cap * .75); c.restore();
     }
+    if (screen && it.id === S.moving) { c.save(); c.strokeStyle = '#1f4fd8'; c.lineWidth = Math.max(2, p.w / 700); c.setLineDash([6, 4]); const b = it.shown; c.strokeRect(b.x0 - 4, b.y0 - 4, b.x1 - b.x0 + 8, b.y1 - b.y0 + 8); c.restore(); }
   }
   c.restore();
   if (showCapo() && p.done) {
@@ -416,31 +419,53 @@ $('#vRes').onclick = () => setView('res');
 $('#vEdit').onclick = () => setView('edit');
 $('#addBtn').onclick = () => { S.adding = !S.adding; $('#addBtn').setAttribute('aria-pressed', S.adding); cv.classList.toggle('adding', S.adding); if (S.adding) setView('edit'); };
 
-/* ---------- canvas pointer: click a chord to delete it, click empty space to read a chord there ---------- */
+/* ---------- canvas pointer: drag a new chord to move it, click a chord to delete it, click empty space to type one ---------- */
 let drag = null, press = null;
 const pt = e => { const r = cv.getBoundingClientRect(), p = S.pages[S.cur]; return {x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height - (p ? topOf(p) : 0)}; };
-const hitAt = (p, q) => p.items.find(i => q.x >= i.x0 - 6 && q.x <= i.x1 + 6 && q.y >= i.y0 - 6 && q.y <= i.y1 + 6);
+const inBox = (q, b, m = 6) => b && q.x >= b.x0 - m && q.x <= b.x1 + m && q.y >= b.y0 - m && q.y <= b.y1 + m;
+const hitAt = (p, q) => (S.view === 'res' && p.items.find(i => i.on && i.shown && (i.dx || i.dy) && inBox(q, i.shown))) || p.items.find(i => inBox(q, i)) || (S.view === 'res' && p.items.find(i => i.on && inBox(q, i.shown)));
+// on touch screens, a finger that lands on a chord moves the chord instead of scrolling the page
+cv.addEventListener('touchstart', e => {
+  const p = S.pages[S.cur], t = e.touches[0]; if (!p || S.adding || S.view !== 'res' || !t) return;
+  if (hitAt(p, pt(t))) e.preventDefault();
+}, {passive: false});
 cv.addEventListener('pointerdown', e => {
   const p = S.pages[S.cur]; if (!p) return; const q = pt(e);
   if (S.adding) { drag = {x0: q.x, y0: q.y, x1: q.x, y1: q.y}; cv.setPointerCapture(e.pointerId); return; }
-  press = {q, cx: e.clientX, cy: e.clientY};
+  const hit = hitAt(p, q);
+  press = {q, cx: e.clientX, cy: e.clientY, hit, dx: hit ? hit.dx || 0 : 0, dy: hit ? hit.dy || 0 : 0, moving: false};
+  if (hit && S.view === 'res') cv.setPointerCapture(e.pointerId);
 });
-cv.addEventListener('pointercancel', () => { press = null; drag = null; });
-cv.addEventListener('pointermove', e => { if (!drag) return; const q = pt(e); drag.x1 = q.x; drag.y1 = q.y; draw(); });
+cv.addEventListener('pointercancel', () => { press = null; drag = null; S.moving = null; draw(); });
+cv.addEventListener('pointermove', e => {
+  if (press && press.hit && S.view === 'res') {
+    if (!press.moving && Math.hypot(e.clientX - press.cx, e.clientY - press.cy) > 6) { press.moving = true; S.moving = press.hit.id; closePop(); cv.style.cursor = 'grabbing'; }
+    if (press.moving) {
+      const q = pt(e), it = press.hit, p = S.pages[S.cur], w = (it.shown ? it.shown.x1 - it.shown.x0 : it.x1 - it.x0), h = it.y1 - it.y0;
+      it.dx = Math.max(-it.x0, Math.min(p.w - w - it.x0, press.dx + q.x - press.q.x));   // keep the chord on the page
+      it.dy = Math.max(-it.y0, Math.min(p.h - h - it.y0, press.dy + q.y - press.q.y));
+      draw();
+    }
+    return;
+  }
+  if (!drag) return; const q = pt(e); drag.x1 = q.x; drag.y1 = q.y; draw();
+});
 cv.addEventListener('pointerup', e => {
   const p = S.pages[S.cur]; if (!p) return;
   if (press) {
-    const b = press; press = null;
-    if (Math.hypot(e.clientX - b.cx, e.clientY - b.cy) > 8) return;          // a scroll or drag, not a click
-    const hit = hitAt(p, b.q);
-    if (hit) askDelete(p, hit); else readAt(p, b.q);
+    const b = press; press = null; cv.style.cursor = '';
+    if (b.moving) { S.moving = null; draw(); return; }                       // a chord was moved
+    if (Math.hypot(e.clientX - b.cx, e.clientY - b.cy) > 8) return;          // a scroll, not a click
+    if (b.hit) askDelete(p, b.hit); else typeAt(p, b.q);
     return;
   }
   if (!drag) return; const d = drag; drag = null;
   const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
   if (x1 - x0 < 6 || y1 - y0 < 6) { draw(); return; }
-  readBox(p, {x0, y0, x1, y1});
+  typeBox(p, {x0, y0, x1, y1});
 });
+cv.addEventListener('pointerover', e => { const p = S.pages[S.cur]; if (p && S.view === 'res' && !S.adding && !press) cv.style.cursor = hitAt(p, pt(e)) ? 'grab' : ''; });
+cv.addEventListener('mousemove', e => { const p = S.pages[S.cur]; if (p && S.view === 'res' && !S.adding && !press) cv.style.cursor = hitAt(p, pt(e)) ? 'grab' : ''; });
 
 /* small dialog over the score */
 const pop = $('#pop');
@@ -457,7 +482,7 @@ function placePop(p, box) {
 function askDelete(p, it) {
   S.sel = it.id; draw(); renderList();
   const ok = !!parse(it.text);
-  pop.innerHTML = `<p></p><div class="btns"><button class="danger" data-a="del">지우기</button><button data-a="edit">고치기</button><button data-a="no">취소</button></div>`;
+  pop.innerHTML = `<p></p><div class="btns"><button class="danger" data-a="del">지우기</button><button data-a="edit">고치기</button>${it.dx || it.dy ? '<button data-a="home">제자리로</button>' : ''}<button data-a="no">취소</button></div>`;
   pop.querySelector('p').append(Object.assign(document.createElement('b'), {textContent: it.text || '(빈 칸)'}), ok ? ` → ${tr(it.text)} ` : ' ', '코드를 지울까요?');
   placePop(p, it);
   pop.querySelector('.danger').focus();
@@ -465,6 +490,7 @@ function askDelete(p, it) {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'del') { p.items = p.items.filter(i => i !== it); closePop(); }
     else if (a === 'edit') askText(p, it, it.text, false);
+    else if (a === 'home') { it.dx = it.dy = 0; closePop(); }
     else closePop();
   };
 }
@@ -514,75 +540,23 @@ function patchAt(p, q, gapK = .45) {
   for (let x = xc + 1; x < W; x++) { if (col(x)) { x1 = x; miss = 0; } else if (++miss > g) break; }
   return {x0: R.x + x0, y0: R.y + y0, x1: R.x + x1 + 1, y1: R.y + y1 + 1};
 }
-/* Read one small patch. Several tries (sizes, layout modes) before giving up, since a lone chord is easy to misread. */
-async function ocrBox(p, b) {
-  const w = await getWorker();
-  const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-  quiet = true;
-  try {
-    for (const [hpx, psm] of [[56, '7'], [72, '8'], [44, '7'], [64, '13']]) {
-      const f = hpx / bh, pad = Math.round(hpx * .55);
-      const c = document.createElement('canvas'); c.width = Math.round(bw * f + pad * 2); c.height = Math.round(bh * f + pad * 2);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.filter = 'grayscale(1) contrast(1.35)';
-      g.drawImage(p.img, b.x0, b.y0, bw, bh, pad, pad, bw * f, bh * f);
-      await w.setParameters({tessedit_pageseg_mode: psm});
-      const {data} = await w.recognize(c);
-      let t = fixChord(data.text, true);
-      if (!t) { const r = norm(data.text.replace(/\s+/g, '')); if (bw <= bh * 1.15 && /^[A-Ga-g]/.test(r)) t = r[0].toUpperCase(); }
-      if (t) return t;
-    }
-    return null;
-  } finally { await w.setParameters({tessedit_pageseg_mode: '11'}).catch(() => {}); quiet = false; status('', 0); }
-}
-const waitIdle = async () => { while (busy) await new Promise(r => setTimeout(r, 300)); };
 function newItem(p, b) {
   const hs = p.items.filter(i => Math.abs(i.y0 - b.y0) < (b.y1 - b.y0) * .6).map(i => i.cap).filter(Boolean).sort((a, c) => a - c);
   return {id: uid++, ...b, text: '', on: true, cap: hs.length ? hs[hs.length >> 1] : null};
 }
-function marking(p, b) {
-  draw();
-  const T = topOf(p); ctx.save(); ctx.strokeStyle = '#1f4fd8'; ctx.lineWidth = Math.max(2, p.w / 600); ctx.setLineDash([6, 4]);
-  ctx.strokeRect(b.x0 - 3, b.y0 - 3 + T, b.x1 - b.x0 + 6, b.y1 - b.y0 + 6); ctx.restore();
-}
-function say(p, b, msg) { pop.innerHTML = '<p></p>'; pop.querySelector('p').textContent = msg; pop.onclick = null; placePop(p, b); }
-/* success: add right away and offer a quick fix or undo */
-function added(p, it) {
-  p.items.push(it); S.sel = it.id; draw(); renderList();
-  pop.innerHTML = `<p></p><div class="btns"><button data-a="edit">고치기</button><button data-a="undo">되돌리기</button><button data-a="ok">확인</button></div>`;
-  pop.querySelector('p').append(Object.assign(document.createElement('b'), {textContent: it.text}), ` → ${tr(it.text)} 로 추가했어요.`);
-  placePop(p, it);
-  const timer = setTimeout(() => { if (pop.contains(btn)) closePop(); }, 4000), btn = pop.querySelector('[data-a=ok]');
-  pop.onclick = e => {
-    const a = e.target.dataset.a; if (!a) return; clearTimeout(timer);
-    if (a === 'undo') { p.items = p.items.filter(i => i !== it); closePop(); }
-    else if (a === 'edit') askText(p, it, it.text, false);
-    else closePop();
-  };
-}
-async function readBox(p, b, tries) {
-  marking(p, b);
-  say(p, b, busy ? '페이지 인식이 끝나면 이 부분을 읽을게요…' : '이 부분을 다시 읽는 중…');
-  await waitIdle();
-  say(p, b, '이 부분을 다시 읽는 중…');
-  let t = null, box = b;
-  try {
-    for (const bb of tries || [b]) { t = await ocrBox(p, bb); if (t) { box = bb; break; } }
-  } catch (e) { console.warn(e); }
-  const it = newItem(p, box);
-  if (t) { it.text = t; added(p, it); return; }
+/* a chord the scan missed: the person types it; the patch of ink under the click only sets where it goes */
+function typeBox(p, b, msg) {
+  const it = newItem(p, b);
   askText(p, it, '', true);
-  pop.querySelector('p').textContent = '이 부분은 읽지 못했어요. 코드를 직접 입력하세요.';
+  pop.querySelector('p').textContent = msg || '이 자리에 넣을 코드를 입력하세요. 예: Am7, F#m7b5, C/E';
 }
-async function readAt(p, q) {
-  const b = patchAt(p, q);
+function typeAt(p, q) {
+  let b = patchAt(p, q);
   if (!b) {
-    const h = 30; askText(p, {id: uid++, x0: q.x - h, y0: q.y - h / 2, x1: q.x + h, y1: q.y + h / 2, text: '', on: true}, '', true);
-    pop.querySelector('p').textContent = '여기엔 글자가 없어요. 코드를 넣으려면 직접 입력하세요.'; return;
+    const hs = p.items.map(i => i.cap || i.y1 - i.y0).sort((a, c) => a - c), h = hs.length ? hs[hs.length >> 1] : p.w / 55;
+    b = {x0: q.x - h * .4, y0: q.y - h / 2, x1: q.x + h * .6, y1: q.y + h / 2};
   }
-  // also try a looser grouping, for chords printed with wide letter spacing ("F♯ m7")
-  const wide = patchAt(p, q, .9), tries = [b];
-  if (wide && (wide.x1 - wide.x0) > (b.x1 - b.x0) + 2) tries.push(wide);
-  readBox(p, b, tries);
+  typeBox(p, b);
 }
 
 /* ---------- pages ---------- */
