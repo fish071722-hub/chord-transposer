@@ -45,6 +45,10 @@
 - 인쇄 악보 기준으로 맞췄습니다. 손글씨나 많이 기울어진 사진은 인식률이 떨어집니다.
 - 조표 인식은 각 오선 앞에 음자리표가 있어야 합니다. 못 찾으면 마지막 코드로 키를 추정합니다.
 
+## 만든 사람
+
+물댄동산수림교회 홍성선 (RF Musiclab)
+
 ## 라이선스 고지
 
 - [Tesseract.js](https://github.com/naptha/tesseract.js), [tesseract.js-core](https://github.com/naptha/tesseract.js-core): Apache License 2.0

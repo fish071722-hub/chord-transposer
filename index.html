@@ -44,14 +44,30 @@ select,input[type=text]{min-height:44px;font-size:16px;padding:0 10px;border-rad
 <body>
 
 <style>
-.top{padding:28px max(4vw,16px) 12px;max-width:1440px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.top{position:relative;padding:56px max(4vw,16px) 12px;max-width:1440px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
 h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;text-wrap:balance}
 h1 span{color:var(--pen)}
 .top p{margin:6px 0 0;color:var(--mute);max-width:62ch}
 .top .acts{display:flex;gap:8px;flex-wrap:wrap}
 #file{display:none}
+.dev{position:absolute;top:10px;right:max(4vw,16px);z-index:6}
+.dev>button{min-height:36px;padding:0 14px;font-size:14px;border-radius:18px;color:var(--mute)}
+.dev>button[aria-expanded=true]{color:var(--pen);border-color:var(--pen)}
+.dev .card-dev{position:absolute;right:0;top:44px;width:max-content;max-width:min(320px,80vw);background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:14px 16px}
+.dev .card-dev[hidden]{display:none}
+.dev .card-dev small{display:block;color:var(--mute);font-size:13px;margin-bottom:4px}
+.dev .card-dev b{display:block;font-size:17px;line-height:1.4}
+.dev .card-dev span{color:var(--pen);font-weight:500}
 </style>
 <header class="top">
+  <div class="dev">
+    <button id="devBtn" aria-expanded="false" aria-controls="devCard">개발자</button>
+    <div class="card-dev" id="devCard" role="dialog" aria-label="개발자 정보" hidden>
+      <small>만든 사람</small>
+      <b>물댄동산수림교회 홍성선</b>
+      <span>RF Musiclab</span>
+    </div>
+  </div>
   <div>
     <h1>악보 코드 전조기</h1>
     <p>악보 이미지 속 코드 심볼만 찾아 원하는 키로 바꿔 같은 자리에 다시 씁니다. 글자 인식은 이 브라우저 안에서 돌아가서 AI 토큰을 쓰지 않아요.</p>
@@ -605,6 +621,11 @@ async function addImages(list) {
   runOcrQueue();
 }
 $('#openBtn').onclick = () => $('#file').click();
+/* developer card */
+const devToggle = open => { $('#devCard').hidden = !open; $('#devBtn').setAttribute('aria-expanded', open); };
+$('#devBtn').onclick = e => { e.stopPropagation(); devToggle($('#devCard').hidden); };
+document.addEventListener('click', e => { if (!e.target.closest('.dev')) devToggle(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') devToggle(false); });
 $('#file').onchange = e => { const f = [...e.target.files].filter(f => f.type.startsWith('image/')); if (f.length) addImages(f); e.target.value = ''; };
 const stage = $('#stage');
 stage.addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('over'); });
