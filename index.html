@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>악보 코드 전조기</title>
+<meta name="claude:search" content="악보 이미지를 올리면 브라우저 안의 OCR로 코드 심볼을 찾아 원하는 키로 전조해 같은 자리에 다시 그려 주는 도구입니다. 조표의 ♯·♭ 개수를 읽어 원래 키를 자동으로 맞추고, 가사 줄은 건너뛰고, 새 코드는 음표와 겹치지 않게 맞추며, 기타 카포 위치와 폼을 계산해 악보 위에 표시합니다. 악보에서 빠진 코드를 누르면 그 자리를 읽어 추가하고, 인식된 코드를 누르면 지울지 묻습니다. 바뀐 코드 옆에는 화면에서만 빨간 별표가 붙고, 코드 목록은 접어 둘 수 있으며 페이지 탭은 지울 수 있습니다. 결과는 PNG나 PDF로 저장합니다. 흰 오선지 위에 파란 연필로 고친 듯한 모습의 코드 트랜스포저, 리드시트 전조 앱입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 연습실 보면대 위의 차분한 작업 도구. IDEA: 편곡자가 파란 연필로 코드만 고쳐 쓴 리드시트.
+   PICTURE: 악보 자체가 화면의 중심, 고친 코드는 파란 잉크. COLOUR/TYPE: 종이 흰색, 먹색, 코발트 연필 하나; IBM Plex Sans KR.
+   LAYOUT: 상단 제목, 왼쪽 큰 악보 스테이지, 오른쪽 키·코드 목록 패널; 900px 아래에서 세로로 쌓임. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f2,#121417);--paper:light-dark(#fff,#1b1e23);--ink:light-dark(#16181c,#e9eaec);--mute:light-dark(#5d636c,#9aa1ab);--line:light-dark(#dcdde0,#2c3038);--pen:light-dark(#1f4fd8,#7ea2ff);--bad:light-dark(#c62828,#ff7a7a);--ok:light-dark(#1b7a45,#5fd394)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--paper);cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+button.pri{background:var(--pen);border-color:var(--pen);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+select,input[type=text]{min-height:44px;font-size:16px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--paper)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding:28px max(4vw,16px) 12px;max-width:1440px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;text-wrap:balance}
+h1 span{color:var(--pen)}
+.top p{margin:6px 0 0;color:var(--mute);max-width:62ch}
+.top .acts{display:flex;gap:8px;flex-wrap:wrap}
+#file{display:none}
+</style>
+<header class="top">
+  <div>
+    <h1>악보 코드 전조기</h1>
+    <p>악보 이미지 속 코드 심볼만 찾아 원하는 키로 바꿔 같은 자리에 다시 씁니다. 글자 인식은 이 브라우저 안에서 돌아가서 AI 토큰을 쓰지 않아요.</p>
+  </div>
+  <div class="acts">
+    <button id="sampleBtn">예시 악보로 해보기</button>
+    <button class="pri" id="openBtn">악보 이미지 열기</button>
+    <input type="file" id="file" accept="image/*" multiple>
+  </div>
+</header>
+
+<style>
+.work{max-width:1440px;margin:0 auto;padding:8px max(4vw,16px) 48px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+@media(max-width:900px){.work{grid-template-columns:minmax(0,1fr)}}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper)}
+.seg button{border:0;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#addBtn[aria-pressed=true]{background:var(--pen);color:#fff;border-color:var(--pen)}
+.pages{display:flex;gap:6px;overflow-x:auto;flex:1 1 200px}
+.pages button{flex:none;font-size:14px}
+.tab{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:10px;background:var(--paper);overflow:hidden}
+.tab button{border:0;border-radius:0;min-height:42px}
+.tab .x{padding:0 10px;color:var(--mute);font-size:18px}
+.tab.cur{border-color:var(--pen)}.tab.cur .pg{color:var(--pen);font-weight:700}
+.tab.ask{border-color:var(--bad)}.tab.ask .yes{background:var(--bad);color:#fff;font-weight:700}
+.pages button[aria-current=true]{border-color:var(--pen);color:var(--pen);font-weight:700}
+.stage{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:14px;min-height:420px;display:grid;place-items:center;overflow:auto;max-height:78vh}
+#cv{display:block;max-width:100%;height:auto;background:#fff;touch-action:manipulation}
+#cv.adding{cursor:crosshair;touch-action:none}
+.drop{padding:40px 24px;text-align:center;color:var(--mute);max-width:440px}
+.drop svg{width:min(260px,70%);height:auto;margin-bottom:14px}
+.drop b{display:block;color:var(--ink);font-size:20px;margin-bottom:4px}
+.stage.over{outline:3px dashed var(--pen);outline-offset:-10px}
+.stage:has(#cv:not([hidden])){min-height:0;padding:8px}
+.pop{position:absolute;z-index:5;width:min(300px,calc(100% - 16px));background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:12px;display:grid;gap:10px}
+.pop[hidden]{display:none}
+.pop p{margin:0;font-size:15px}
+.pop p b{color:var(--pen)}
+.pop .btns{display:flex;gap:8px;flex-wrap:wrap}
+.pop .btns button{flex:1 1 auto;min-height:40px;padding:0 12px}
+.pop .danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
+.pop input{width:100%}
+.status{position:absolute;left:12px;right:12px;bottom:12px;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 14px;font-size:14px;display:none}
+.status.on{display:block}
+.status i{display:block;height:4px;border-radius:2px;background:var(--pen);margin-top:6px;width:0;transition:width .2s}
+.hint{font-size:13px;color:var(--mute);margin:8px 2px 0}
+</style>
+<main class="work">
+  <section>
+    <div class="bar">
+      <div class="pages" id="pages"></div>
+      <div class="seg" role="group" aria-label="보기">
+        <button id="vRes" aria-pressed="true">전조 결과</button>
+        <button id="vEdit" aria-pressed="false">인식 확인</button>
+      </div>
+      <button id="addBtn" aria-pressed="false" title="악보 위를 드래그해 코드 영역을 직접 지정">+ 영역 직접 지정</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="drop" id="drop">
+        <svg viewBox="0 0 260 120" aria-hidden="true"><g stroke="currentColor" stroke-width="1.5" opacity=".55"><path d="M10 60h240M10 72h240M10 84h240M10 96h240M10 108h240"/></g><text x="22" y="44" font-size="22" font-weight="700" fill="currentColor" opacity=".35" text-decoration="line-through">Am7</text><text x="22" y="22" font-size="22" font-weight="700" fill="var(--pen)">Bm7</text><text x="130" y="44" font-size="22" font-weight="700" fill="currentColor" opacity=".35" text-decoration="line-through">D7</text><text x="130" y="22" font-size="22" font-weight="700" fill="var(--pen)">E7</text><path d="M200 20c10 4 14 12 14 22" stroke="var(--pen)" stroke-width="2" fill="none"/></svg>
+        <b>악보 이미지를 여기에 끌어다 놓으세요</b>
+        JPG·PNG 여러 장을 한 번에 넣으면 페이지로 나뉩니다. 코드가 또렷한 인쇄 악보일수록 잘 찾습니다.
+      </div>
+      <canvas id="cv" hidden></canvas>
+      <div class="pop" id="pop" role="dialog" aria-live="polite" hidden></div>
+      <div class="status" id="status"><span id="stTxt"></span><i id="stBar"></i></div>
+    </div>
+    <p class="hint" id="hint">악보에서 <b>인식 안 된 코드를 누르면</b> 그 자리를 바로 읽어 추가하고, <b>인식된 코드를 누르면</b> 지울지 물어봅니다. ‘인식 확인’에서 초록 박스는 바꿀 코드, 회색은 건너뛸 항목, 빨강은 코드로 읽히지 않은 글자예요.</p>
+  </section>
+
+<style>
+.panel{display:grid;gap:14px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:16px;margin:0 0 10px}
+.keys{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:end}
+.keys label{font-size:13px;color:var(--mute);display:grid;gap:4px}
+.keys .arr{padding-bottom:10px;color:var(--pen);font-weight:700}
+.shift{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.shift strong{font-size:32px;line-height:1;color:var(--pen);white-space:nowrap}
+.shift .seg button{min-width:44px;padding:0 12px}
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.opts label{font-size:13px;color:var(--mute);display:grid;gap:4px}
+.opts input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:4px}
+.opts input[type=range]{width:100%;height:44px}
+.opts .chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px;min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--pen)}
+.list{display:grid;gap:6px;max-height:46vh;overflow:auto;margin:0 -4px;padding:0 4px}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) 16px minmax(0,.8fr) 40px;gap:6px;align-items:center;border-radius:10px;padding:2px}
+.row.sel{background:color-mix(in srgb,var(--pen) 12%,transparent)}
+.row input[type=checkbox]{width:20px;height:20px;accent-color:var(--pen)}
+.row input[type=text]{min-height:40px;width:100%}
+.row.bad input[type=text]{border-color:var(--bad);color:var(--bad)}
+.row .to{font-weight:700;color:var(--pen);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .del{min-height:40px;padding:0;border:0;background:none;color:var(--mute);font-size:20px}
+.row .ar{color:var(--mute);text-align:center}
+.empty{color:var(--mute);font-size:14px;margin:0}
+.fold summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:32px;border-radius:8px}
+.fold summary::-webkit-details-marker{display:none}
+.fold summary h2{margin:0}
+.fold summary::after{content:'';width:10px;height:10px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg) translateY(-3px);transition:transform .15s}
+.fold[open] summary::after{transform:rotate(225deg) translateY(-3px)}
+.fold[open] summary{margin-bottom:10px}
+.fold summary:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+.cnt{font-weight:400;color:var(--mute);font-size:13px;margin-left:6px}
+.dl{display:grid;gap:8px}
+.dl p{margin:0;font-size:13px;color:var(--mute)}
+</style>
+  <aside class="panel">
+    <div class="card">
+      <h2>키 바꾸기</h2>
+      <div class="keys">
+        <label>원래 키<select id="kFrom"></select></label>
+        <span class="arr">→</span>
+        <label>바꿀 키<select id="kTo"></select></label>
+      </div>
+      <div class="shift">
+        <strong id="shiftTxt">±0</strong>
+        <div class="seg" role="group" aria-label="반음 이동">
+          <button id="dn" aria-label="반음 내리기">−</button>
+          <button id="up" aria-label="반음 올리기">+</button>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:8px;color:var(--ink)" id="keyTxt"></p>
+      <p class="hint" style="margin-top:4px" id="spellTxt">#/♭ 표기는 바꿀 키의 조표를 따릅니다.</p>
+    </div>
+
+    <div class="card">
+      <h2>기타 카포</h2>
+      <div class="opts" style="grid-template-columns:minmax(0,1fr)">
+        <label>카포 위치<select id="capo"></select></label>
+        <label class="chk"><input type="checkbox" id="capoShow" checked> 악보 위에 카포 표시</label>
+      </div>
+      <p class="hint" id="capoTxt" style="margin-top:8px"></p>
+    </div>
+
+    <details class="card fold" id="fold">
+      <summary><h2>코드 목록<span class="cnt" id="cnt"></span></h2></summary>
+      <div class="list" id="list"><p class="empty">악보를 열면 찾은 코드가 여기 나옵니다.</p></div>
+    </details>
+
+    <div class="card">
+      <h2>글자 모양</h2>
+      <div class="opts">
+        <label>글꼴<select id="font"><option value="sans">굵은 고딕</option><option value="serif">명조</option><option value="cond">좁은 고딕</option></select></label>
+        <label>크기 <span id="szTxt">100%</span><input type="range" id="size" min="70" max="150" value="100"></label>
+        <label>코드 색<input type="color" id="ink" value="#111111"></label>
+        <label>지우는 바탕색<input type="color" id="erase" value="#ffffff"></label>
+      </div>
+    </div>
+
+    <div class="card dl">
+      <h2>저장</h2>
+      <button class="pri" id="pngBtn" disabled>이 페이지 PNG로 저장</button>
+      <button id="pdfBtn" disabled>모든 페이지 PDF로 저장</button>
+      <p id="dlNote">저장 버튼은 악보를 연 뒤에 켜집니다.</p>
+    </div>
+  </aside>
+</main>
+
+<script src="lib/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const SH = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const FL = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const PC = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+const MAJ = ['C','Db','D','Eb','E','F','F#','Gb','G','Ab','A','Bb','B'];
+const MIN = ['A','Bb','B','C','C#','D','D#','Eb','E','F','F#','G','G#'];
+const FLATKEYS = new Set(['F','Bb','Eb','Ab','Db','Gb','Dm','Gm','Cm','Fm','Bbm','Ebm']);
+const KEYS = [...MAJ.map(k => ({id:k, label:k + ' 장조'})), ...MIN.map(k => ({id:k + 'm', label:k + 'm 단조'}))];
+const pcOf = (l, a) => (PC[l] + (a === '#' ? 1 : a === 'b' ? -1 : 0) + 12) % 12;
+const keyPc = id => { const m = /^([A-G])([#b]?)/.exec(id); return pcOf(m[1], m[2]); };
+const RX = /^([A-G])([#b]?)((?:maj|Maj|MAJ|ma|Ma|min|Min|mi|dim|aug|sus|add|alt|omit|no|m|M|[0-9]|[#b+\-ø°oΔ()^,])*)(?:\/([A-G])([#b]?))?$/;
+const norm = t => (t || '').replace(/♯/g, '#').replace(/♭/g, 'b').replace(/[–—]/g, '-').replace(/^[|:.,'"`]+|[|:.,'"`]+$/g, '').trim().replace(/^([A-G][#b]?[^/IlL|]*)[Il|]([A-G][#b]?)$/, '$1/$2').replace(/([679])\1/g, '$1');
+const parse = t => { const m = RX.exec(norm(t)); return m ? {r: pcOf(m[1], m[2]), q: m[3], b: m[4] ? pcOf(m[4], m[5]) : null} : null; };
+
+const S = {pages: [], cur: -1, view: 'res', adding: false, sel: null, from: 'C', to: 'C', font: 'sans', size: 1, ink: '#111111', erase: '#ffffff', capo: 'auto', capoShow: true};
+let uid = 1, worker = null, DL = null, busy = false;
+const cv = $('#cv'), ctx = cv.getContext('2d');
+
+const MAJC = ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'], MINC = ['Cm','C#m','Dm','Ebm','Em','Fm','F#m','Gm','G#m','Am','Bbm','Bm'];
+const EASY = new Set(['C','D','E','G','A','Am','Em','Dm']);
+const shapeAt = n => (S.to.endsWith('m') ? MINC : MAJC)[(keyPc(S.to) - n + 24) % 12];
+/* capo: the chart shows the chord shapes the guitarist plays; the capo raises them to the sounding key S.to */
+function capoN() {
+  if (S.capo === 'off') return 0;
+  if (S.capo === 'auto') { for (let n = 0; n <= 7; n++) if (EASY.has(shapeAt(n))) return n; return 0; }
+  return +S.capo;
+}
+const outKey = () => shapeAt(capoN());
+const shift = () => (keyPc(outKey()) - keyPc(S.from) + 12) % 12;
+const soundShift = () => (keyPc(S.to) - keyPc(S.from) + 12) % 12;
+const SHARPKEYS = new Set(['G','D','A','E','B','F#','Em','Bm','F#m','C#m','G#m','D#m']);
+function tr(t) {
+  const c = parse(t); if (!c) return null;
+  const s = shift(), acc = /^[A-G]b/.test(norm(t)) ? 'b' : /^[A-G]#/.test(norm(t)) ? '#' : '';
+  // key signature decides; in C / Am keep the chord's own accidental (Bb stays Bb, not A#)
+  const k = outKey(), flat = FLATKEYS.has(k) || (!SHARPKEYS.has(k) && acc !== '#');
+  const N = flat ? FL : SH;
+  return N[(c.r + s) % 12] + c.q + (c.b !== null ? '/' + N[(c.b + s) % 12] : '');
+}
+const FONTS = {sans: '700 {s}px "Helvetica Neue",Arial,sans-serif', serif: '700 {s}px "Times New Roman",Georgia,serif', cond: '700 {s}px "Arial Narrow","Roboto Condensed",Arial,sans-serif'};
+
+/* ---------- keys UI ---------- */
+for (const sel of [$('#kFrom'), $('#kTo')]) sel.innerHTML = KEYS.map(k => `<option value="${k.id}">${k.label}</option>`).join('');
+function syncKeys() {
+  $('#kFrom').value = S.from; $('#kTo').value = S.to;
+  let s = soundShift(); if (s > 6) s -= 12;
+  $('#shiftTxt').textContent = (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s) + ' 반음';
+  const n = capoN(), sh = outKey();
+  $('#capo').innerHTML = `<option value="off">카포 안 씀</option><option value="auto">자동 (쉬운 폼 중 가장 낮은 프렛)</option>` +
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}">${i}프렛 — ${shapeAt(i)}폼${EASY.has(shapeAt(i)) ? ' ★' : ''}</option>`).join('');
+  $('#capo').value = String(S.capo);
+  $('#capoTxt').textContent = n ? `${n}프렛에 카포를 꽂고 ${sh}폼으로 치면 실음이 ${S.to}입니다. 악보의 코드는 ${sh}폼으로 그려져요.` :
+    S.capo === 'off' ? '카포 없이 ' + S.to + ' 코드 그대로 씁니다.' : `${S.to}는 카포 없이 치기 쉬운 키라 카포를 쓰지 않아요.`;
+  for (const pg of S.pages) pg.spot = null;
+  $('#spellTxt').textContent = n ? `코드는 ${sh}폼 기준으로 씁니다 (★ = 개방현 위주의 쉬운 폼).` : FLATKEYS.has(S.to) ? `바꿀 키 ${S.to} 조표에 맞춰 ♭로 씁니다.` : SHARPKEYS.has(S.to) ? `바꿀 키 ${S.to} 조표에 맞춰 #으로 씁니다.` : '조표가 없는 키라 원래 코드의 #/♭을 따릅니다.';
+  draw(); renderList();
+}
+function stepTo(d) {
+  const minor = S.to.endsWith('m'), target = (keyPc(S.to) + d + 12) % 12;
+  S.to = (minor ? ['Cm','C#m','Dm','Ebm','Em','Fm','F#m','Gm','G#m','Am','Bbm','Bm'] : ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'])[target];
+  syncKeys();
+}
+$('#kFrom').onchange = e => { S.from = e.target.value; syncKeys(); };
+$('#kTo').onchange = e => { S.to = e.target.value; syncKeys(); };
+$('#up').onclick = () => stepTo(1);
+$('#capo').onchange = e => { S.capo = e.target.value; syncKeys(); updateDl(); };
+$('#capoShow').onchange = e => { S.capoShow = e.target.checked; draw(); };
+$('#dn').onclick = () => stepTo(-1);
+
+/* ---------- style options ---------- */
+$('#font').onchange = e => { S.font = e.target.value; draw(); };
+$('#size').oninput = e => { S.size = e.target.value / 100; $('#szTxt').textContent = e.target.value + '%'; draw(); };
+$('#ink').oninput = e => { S.ink = e.target.value; draw(); };
+$('#erase').oninput = e => { S.erase = e.target.value; draw(); };
+
+/* ---------- drawing ---------- */
+const lum = (d, i) => (d[i] + d[i + 1] + d[i + 2]) / 3;
+function region(p, x, y, w, h) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y)); w = Math.max(1, Math.ceil(w)); h = Math.max(1, Math.ceil(h));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', {willReadFrequently: true}); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.drawImage(p.img, x, y, w, h, 0, 0, w, h);
+  return {w, h, d: g.getImageData(0, 0, w, h).data};
+}
+/* x where the first ink (note, stem, next chord) starts to the right of a chord, on the chord's own rows */
+function freeRight(p, it) {
+  if (it.free != null) return it.free;
+  const h = it.y1 - it.y0, x0 = it.x1 + Math.max(2, h * .08), r = region(p, x0, it.y0 - h * .15, h * 10, h * 1.3);
+  let fx = r.w;
+  outer: for (let x = 0; x < r.w; x++) for (let y = 0; y < r.h; y++) if (lum(r.d, (y * r.w + x) * 4) < 150) { fx = x; break outer; }
+  it.free = Math.min(p.w, Math.floor(x0) + fx);
+  return it.free;
+}
+function blank(p, x, y, w, h) { const r = region(p, x, y, w, h); let n = 0; for (let i = 0; i < r.d.length; i += 4) if (lum(r.d, i) < 160) n++; return n < r.w * r.h * .0005; }
+/* where the capo label goes: an empty top corner, else a white strip added above the page */
+function spot(p) {
+  if (p.spot) return p.spot;
+  const caps = p.items.map(i => i.cap || i.y1 - i.y0).sort((a, b) => a - b);
+  const fs = Math.max(16, caps.length ? caps[caps.length >> 1] * 1.5 : p.w / 40), w = fs * 10, h = fs * 1.5, m = Math.max(10, p.w * .03);
+  if (w + 2 * m < p.w) {
+    if (blank(p, p.w - w - m, m, w, h)) return p.spot = {fs, x: p.w - m, y: m + fs * 1.1, align: 'right', strip: 0};
+    if (blank(p, m, m, w, h)) return p.spot = {fs, x: m, y: m + fs * 1.1, align: 'left', strip: 0};
+  }
+  return p.spot = {fs, x: m, y: fs * 1.35, align: 'left', strip: Math.round(fs * 1.9)};
+}
+const showCapo = () => S.capoShow && capoN() > 0;
+const topOf = p => showCapo() && p.done ? spot(p).strip : 0;
+function paint(c, p, mode, screen = true) {
+  const T = topOf(p);
+  c.fillStyle = '#fff'; c.fillRect(0, 0, p.w, p.h + T);
+  c.save(); c.translate(0, T);
+  c.drawImage(p.img, 0, 0, p.w, p.h);
+  for (const it of p.items) {
+    const w = it.x1 - it.x0, h = it.y1 - it.y0, ok = !!parse(it.text);
+    if (mode === 'edit') {
+      c.lineWidth = Math.max(2, p.w / 700) * (it.id === S.sel ? 2 : 1);
+      c.strokeStyle = !ok ? '#d32f2f' : it.on ? '#1b9e55' : '#9aa0a6';
+      c.fillStyle = it.id === S.sel ? 'rgba(31,79,216,.15)' : 'rgba(0,0,0,0)';
+      c.fillRect(it.x0 - 3, it.y0 - 3, w + 6, h + 6); c.strokeRect(it.x0 - 3, it.y0 - 3, w + 6, h + 6);
+      continue;
+    }
+    if (!it.on || !ok) continue;
+    const t = tr(it.text), pad = Math.max(1, h * .07), cap = it.cap || h;
+    // erase only the old chord's own box, never further: notes beside it stay untouched
+    c.fillStyle = S.erase; c.fillRect(it.x0 - pad, it.y0 - pad, w + pad * 2, h + pad * 2);
+    let fs = cap * 1.38 * S.size;
+    const setF = () => c.font = FONTS[S.font].replace('{s}', fs.toFixed(1));
+    setF();
+    const room = Math.max(w, freeRight(p, it) - it.x0 - cap * .25);
+    let tw = c.measureText(t).width, sx = 1;
+    if (tw > room) { sx = Math.max(.72, room / tw); if (tw * sx > room) { fs *= room / (tw * sx); setF(); tw = c.measureText(t).width; } }
+    c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = S.ink;
+    c.save(); c.translate(it.x0, it.y0 + cap); c.scale(sx, 1); c.fillText(t, 0, 0); c.restore();
+    if (screen && t !== norm(it.text)) {          // on-screen marker for a changed chord; never drawn into downloads
+      c.save(); c.fillStyle = '#e0362b'; c.font = `700 ${(cap * 1.1).toFixed(1)}px Arial,sans-serif`;
+      c.fillText('*', it.x0 + tw * sx + cap * .12, it.y0 + cap * .75); c.restore();
+    }
+  }
+  c.restore();
+  if (showCapo() && p.done) {
+    const o = spot(p), n = capoN();
+    c.textBaseline = 'alphabetic'; c.fillStyle = S.ink; c.textAlign = 'left';
+    const a = `Capo ${n}`, b = `  (${outKey()}폼 · 실음 ${S.to})`;
+    c.font = `700 ${o.fs}px "Helvetica Neue",Arial,sans-serif`; const wa = c.measureText(a).width;
+    c.font = `400 ${o.fs * .62}px "Helvetica Neue",Arial,"Apple SD Gothic Neo","Malgun Gothic",sans-serif`; const wb = c.measureText(b).width;
+    const x = o.align === 'right' ? o.x - wa - wb : o.x;
+    c.font = `700 ${o.fs}px "Helvetica Neue",Arial,sans-serif`; c.fillText(a, x, o.y);
+    c.font = `400 ${o.fs * .62}px "Helvetica Neue",Arial,"Apple SD Gothic Neo","Malgun Gothic",sans-serif`; c.fillText(b, x + wa, o.y);
+  }
+}
+function draw() {
+  const p = S.pages[S.cur]; if (!p) return;
+  const H = p.h + topOf(p);
+  if (cv.width !== p.w || cv.height !== H) { cv.width = p.w; cv.height = H; }
+  paint(ctx, p, S.view);
+  if (drag) { const T = topOf(p); ctx.strokeStyle = '#1f4fd8'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.strokeRect(drag.x0, drag.y0 + T, drag.x1 - drag.x0, drag.y1 - drag.y0); ctx.setLineDash([]); }
+}
+
+/* ---------- list ---------- */
+function sortItems(a, b) { const t = Math.max(a.y1 - a.y0, b.y1 - b.y0) * .7; return Math.abs(a.y0 - b.y0) < t ? a.x0 - b.x0 : a.y0 - b.y0; }
+function renderList() {
+  const p = S.pages[S.cur], L = $('#list');
+  if (!p) return;
+  p.items.sort(sortItems);
+  const on = p.items.filter(i => i.on && parse(i.text)).length;
+  $('#cnt').textContent = p.items.length ? `바꿀 코드 ${on}개 / 전체 ${p.items.length}` : '';
+  if (!p.items.length) { L.innerHTML = `<p class="empty">${p.done ? '찾은 코드가 없어요. ‘+ 코드 자리 추가’로 직접 지정할 수 있습니다.' : '코드를 찾는 중…'}</p>`; return; }
+  L.innerHTML = p.items.map(() => `<div class="row"><input type="checkbox" aria-label="바꾸기"><input type="text" aria-label="원래 코드" spellcheck="false" autocomplete="off"><span class="ar">→</span><span class="to"></span><button class="del" aria-label="삭제">×</button></div>`).join('');
+  [...L.children].forEach((row, i) => {
+    const it = p.items[i], ok = !!parse(it.text);
+    row.dataset.id = it.id; row.classList.toggle('sel', it.id === S.sel); row.classList.toggle('bad', !ok);
+    row.children[0].checked = it.on; row.children[1].value = it.text; row.children[3].textContent = ok ? tr(it.text) : '?';
+  });
+}
+function findItem(id) { return S.pages[S.cur].items.find(i => i.id === +id); }
+$('#list').addEventListener('change', e => {
+  const row = e.target.closest('.row'); if (!row) return; const it = findItem(row.dataset.id);
+  if (e.target.type === 'checkbox') it.on = e.target.checked;
+  draw(); renderList();
+});
+$('#list').addEventListener('input', e => {
+  if (e.target.type !== 'text') return;
+  const row = e.target.closest('.row'), it = findItem(row.dataset.id); it.text = e.target.value;
+  const ok = !!parse(it.text); row.classList.toggle('bad', !ok); row.children[3].textContent = ok ? tr(it.text) : '?';
+  if (ok) it.on = true; row.children[0].checked = it.on;
+  draw();
+});
+$('#list').addEventListener('focusin', e => { const row = e.target.closest('.row'); if (row) { S.sel = +row.dataset.id; document.querySelectorAll('.row').forEach(r => r.classList.toggle('sel', r === row)); draw(); } });
+$('#list').addEventListener('click', e => {
+  if (!e.target.classList.contains('del')) return;
+  const p = S.pages[S.cur], id = +e.target.closest('.row').dataset.id;
+  p.items = p.items.filter(i => i.id !== id); draw(); renderList();
+});
+
+/* ---------- views ---------- */
+function setView(v) { S.view = v; $('#vRes').setAttribute('aria-pressed', v === 'res'); $('#vEdit').setAttribute('aria-pressed', v === 'edit'); draw(); }
+$('#vRes').onclick = () => setView('res');
+$('#vEdit').onclick = () => setView('edit');
+$('#addBtn').onclick = () => { S.adding = !S.adding; $('#addBtn').setAttribute('aria-pressed', S.adding); cv.classList.toggle('adding', S.adding); if (S.adding) setView('edit'); };
+
+/* ---------- canvas pointer: click a chord to delete it, click empty space to read a chord there ---------- */
+let drag = null, press = null;
+const pt = e => { const r = cv.getBoundingClientRect(), p = S.pages[S.cur]; return {x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height - (p ? topOf(p) : 0)}; };
+const hitAt = (p, q) => p.items.find(i => q.x >= i.x0 - 6 && q.x <= i.x1 + 6 && q.y >= i.y0 - 6 && q.y <= i.y1 + 6);
+cv.addEventListener('pointerdown', e => {
+  const p = S.pages[S.cur]; if (!p) return; const q = pt(e);
+  if (S.adding) { drag = {x0: q.x, y0: q.y, x1: q.x, y1: q.y}; cv.setPointerCapture(e.pointerId); return; }
+  press = {q, cx: e.clientX, cy: e.clientY};
+});
+cv.addEventListener('pointercancel', () => { press = null; drag = null; });
+cv.addEventListener('pointermove', e => { if (!drag) return; const q = pt(e); drag.x1 = q.x; drag.y1 = q.y; draw(); });
+cv.addEventListener('pointerup', e => {
+  const p = S.pages[S.cur]; if (!p) return;
+  if (press) {
+    const b = press; press = null;
+    if (Math.hypot(e.clientX - b.cx, e.clientY - b.cy) > 8) return;          // a scroll or drag, not a click
+    const hit = hitAt(p, b.q);
+    if (hit) askDelete(p, hit); else readAt(p, b.q);
+    return;
+  }
+  if (!drag) return; const d = drag; drag = null;
+  const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+  if (x1 - x0 < 6 || y1 - y0 < 6) { draw(); return; }
+  readBox(p, {x0, y0, x1, y1});
+});
+
+/* small dialog over the score */
+const pop = $('#pop');
+function closePop() { pop.hidden = true; pop.innerHTML = ''; S.sel = null; draw(); renderList(); }
+function placePop(p, box) {
+  const st = $('#stage'), r = cv.getBoundingClientRect(), sr = st.getBoundingClientRect(), k = r.width / cv.width, T = topOf(p);
+  pop.hidden = false;
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left - sr.left + st.scrollLeft + box.x0 * k, topY = r.top - sr.top + st.scrollTop + (box.y1 + T) * k + 10;
+  left = Math.max(st.scrollLeft + 8, Math.min(left, st.scrollLeft + st.clientWidth - pw - 8));
+  if (topY + ph > st.scrollTop + st.clientHeight - 8) topY = r.top - sr.top + st.scrollTop + (box.y0 + T) * k - ph - 10;
+  pop.style.left = left + 'px'; pop.style.top = Math.max(st.scrollTop + 8, topY) + 'px';
+}
+function askDelete(p, it) {
+  S.sel = it.id; draw(); renderList();
+  const ok = !!parse(it.text);
+  pop.innerHTML = `<p></p><div class="btns"><button class="danger" data-a="del">지우기</button><button data-a="edit">고치기</button><button data-a="no">취소</button></div>`;
+  pop.querySelector('p').append(Object.assign(document.createElement('b'), {textContent: it.text || '(빈 칸)'}), ok ? ` → ${tr(it.text)} ` : ' ', '코드를 지울까요?');
+  placePop(p, it);
+  pop.querySelector('.danger').focus();
+  pop.onclick = e => {
+    const a = e.target.dataset.a; if (!a) return;
+    if (a === 'del') { p.items = p.items.filter(i => i !== it); closePop(); }
+    else if (a === 'edit') askText(p, it, it.text, false);
+    else closePop();
+  };
+}
+function askText(p, it, guess, isNew) {
+  S.sel = it.id; draw();
+  pop.innerHTML = `<p></p><input type="text" spellcheck="false" autocomplete="off" aria-label="코드"><div class="btns"><button class="pri" data-a="ok">${isNew ? '추가' : '저장'}</button><button data-a="no">취소</button></div>`;
+  pop.querySelector('p').textContent = isNew ? (guess ? '이렇게 읽었어요. 맞으면 추가하세요.' : '글자를 읽지 못했어요. 코드를 직접 입력하세요.') : '코드를 고쳐 주세요.';
+  const inp = pop.querySelector('input'); inp.value = guess || '';
+  placePop(p, it); inp.focus(); inp.select();
+  const done = keep => {
+    const t = norm(inp.value);
+    if (keep && parse(t)) { it.text = t; it.on = true; if (isNew) p.items.push(it); it.free = null; closePop(); return; }
+    if (keep) { inp.style.borderColor = 'var(--bad)'; pop.querySelector('p').textContent = '코드로 읽히지 않아요. 예: Am7, F#m7b5, C/E'; inp.focus(); return; }
+    closePop();
+  };
+  pop.onclick = e => { const a = e.target.dataset.a; if (a) done(a === 'ok'); };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); };
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) closePop(); });
+
+/* find the word-sized patch of ink under a click, ignoring chords already found */
+function patchAt(p, q, gapK = .45) {
+  const hs = p.items.map(i => i.cap || i.y1 - i.y0).sort((a, b) => a - b), h = hs.length ? hs[hs.length >> 1] : p.w / 55;
+  const R = {x: Math.max(0, q.x - h * 8), y: Math.max(0, q.y - h * 1.6)}; R.w = Math.min(p.w - R.x, h * 16); R.h = Math.min(p.h - R.y, h * 3.2);
+  const r = region(p, R.x, R.y, R.w, R.h), W = r.w, Hh = r.h, ink = new Uint8Array(W * Hh);
+  for (let i = 0; i < W * Hh; i++) ink[i] = lum(r.d, i * 4) < 150 ? 1 : 0;
+  for (const it of p.items) for (let y = Math.max(0, Math.floor(it.y0 - R.y - 2)); y < Math.min(Hh, it.y1 - R.y + 2); y++) for (let x = Math.max(0, Math.floor(it.x0 - R.x - 2)); x < Math.min(W, it.x1 - R.x + 2); x++) ink[y * W + x] = 0;
+  const cx = Math.round(q.x - R.x), cy = Math.round(q.y - R.y);
+  // rows: the ink line nearest the click, near the column of the click
+  const rowInk = y => { let n = 0; for (let x = Math.max(0, cx - h * 1.5); x < Math.min(W, cx + h * 1.5); x++) n += ink[y * W + (x | 0)]; return n; };
+  let yc = -1;
+  for (let d = 0; d < h * 1.2 && yc < 0; d++) for (const y of [cy - d, cy + d]) if (y >= 0 && y < Hh && rowInk(y)) { yc = y; break; }
+  if (yc < 0) return null;
+  let y0 = yc, y1 = yc, gap = 0;
+  for (let y = yc - 1; y >= 0 && yc - y < h * 1.6; y--) { if (rowInk(y)) { y0 = y; gap = 0; } else if (++gap > h * .2) break; }
+  gap = 0;
+  for (let y = yc + 1; y < Hh && y - yc < h * 1.6; y++) { if (rowInk(y)) { y1 = y; gap = 0; } else if (++gap > h * .2) break; }
+  // columns: the run of ink around the click, joining letters closer than about half a letter
+  const col = x => { for (let y = y0; y <= y1; y++) if (ink[y * W + x]) return 1; return 0; };
+  let xc = -1;
+  for (let d = 0; d < h * 1.5 && xc < 0; d++) for (const x of [cx - d, cx + d]) if (x >= 0 && x < W && col(x)) { xc = x; break; }
+  if (xc < 0) return null;
+  const g = Math.max(3, h * gapK);
+  let x0 = xc, x1 = xc, miss = 0;
+  for (let x = xc - 1; x >= 0; x--) { if (col(x)) { x0 = x; miss = 0; } else if (++miss > g) break; }
+  miss = 0;
+  for (let x = xc + 1; x < W; x++) { if (col(x)) { x1 = x; miss = 0; } else if (++miss > g) break; }
+  return {x0: R.x + x0, y0: R.y + y0, x1: R.x + x1 + 1, y1: R.y + y1 + 1};
+}
+/* Read one small patch. Several tries (sizes, layout modes) before giving up, since a lone chord is easy to misread. */
+async function ocrBox(p, b) {
+  const w = await getWorker();
+  const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+  quiet = true;
+  try {
+    for (const [hpx, psm] of [[56, '7'], [72, '8'], [44, '7'], [64, '13']]) {
+      const f = hpx / bh, pad = Math.round(hpx * .55);
+      const c = document.createElement('canvas'); c.width = Math.round(bw * f + pad * 2); c.height = Math.round(bh * f + pad * 2);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.filter = 'grayscale(1) contrast(1.35)';
+      g.drawImage(p.img, b.x0, b.y0, bw, bh, pad, pad, bw * f, bh * f);
+      await w.setParameters({tessedit_pageseg_mode: psm});
+      const {data} = await w.recognize(c);
+      let t = fixChord(data.text, true);
+      if (!t) { const r = norm(data.text.replace(/\s+/g, '')); if (bw <= bh * 1.15 && /^[A-Ga-g]/.test(r)) t = r[0].toUpperCase(); }
+      if (t) return t;
+    }
+    return null;
+  } finally { await w.setParameters({tessedit_pageseg_mode: '11'}).catch(() => {}); quiet = false; status('', 0); }
+}
+const waitIdle = async () => { while (busy) await new Promise(r => setTimeout(r, 300)); };
+function newItem(p, b) {
+  const hs = p.items.filter(i => Math.abs(i.y0 - b.y0) < (b.y1 - b.y0) * .6).map(i => i.cap).filter(Boolean).sort((a, c) => a - c);
+  return {id: uid++, ...b, text: '', on: true, cap: hs.length ? hs[hs.length >> 1] : null};
+}
+function marking(p, b) {
+  draw();
+  const T = topOf(p); ctx.save(); ctx.strokeStyle = '#1f4fd8'; ctx.lineWidth = Math.max(2, p.w / 600); ctx.setLineDash([6, 4]);
+  ctx.strokeRect(b.x0 - 3, b.y0 - 3 + T, b.x1 - b.x0 + 6, b.y1 - b.y0 + 6); ctx.restore();
+}
+function say(p, b, msg) { pop.innerHTML = '<p></p>'; pop.querySelector('p').textContent = msg; pop.onclick = null; placePop(p, b); }
+/* success: add right away and offer a quick fix or undo */
+function added(p, it) {
+  p.items.push(it); S.sel = it.id; draw(); renderList();
+  pop.innerHTML = `<p></p><div class="btns"><button data-a="edit">고치기</button><button data-a="undo">되돌리기</button><button data-a="ok">확인</button></div>`;
+  pop.querySelector('p').append(Object.assign(document.createElement('b'), {textContent: it.text}), ` → ${tr(it.text)} 로 추가했어요.`);
+  placePop(p, it);
+  const timer = setTimeout(() => { if (pop.contains(btn)) closePop(); }, 4000), btn = pop.querySelector('[data-a=ok]');
+  pop.onclick = e => {
+    const a = e.target.dataset.a; if (!a) return; clearTimeout(timer);
+    if (a === 'undo') { p.items = p.items.filter(i => i !== it); closePop(); }
+    else if (a === 'edit') askText(p, it, it.text, false);
+    else closePop();
+  };
+}
+async function readBox(p, b, tries) {
+  marking(p, b);
+  say(p, b, busy ? '페이지 인식이 끝나면 이 부분을 읽을게요…' : '이 부분을 다시 읽는 중…');
+  await waitIdle();
+  say(p, b, '이 부분을 다시 읽는 중…');
+  let t = null, box = b;
+  try {
+    for (const bb of tries || [b]) { t = await ocrBox(p, bb); if (t) { box = bb; break; } }
+  } catch (e) { console.warn(e); }
+  const it = newItem(p, box);
+  if (t) { it.text = t; added(p, it); return; }
+  askText(p, it, '', true);
+  pop.querySelector('p').textContent = '이 부분은 읽지 못했어요. 코드를 직접 입력하세요.';
+}
+async function readAt(p, q) {
+  const b = patchAt(p, q);
+  if (!b) {
+    const h = 30; askText(p, {id: uid++, x0: q.x - h, y0: q.y - h / 2, x1: q.x + h, y1: q.y + h / 2, text: '', on: true}, '', true);
+    pop.querySelector('p').textContent = '여기엔 글자가 없어요. 코드를 넣으려면 직접 입력하세요.'; return;
+  }
+  // also try a looser grouping, for chords printed with wide letter spacing ("F♯ m7")
+  const wide = patchAt(p, q, .9), tries = [b];
+  if (wide && (wide.x1 - wide.x0) > (b.x1 - b.x0) + 2) tries.push(wide);
+  readBox(p, b, tries);
+}
+
+/* ---------- pages ---------- */
+function renderPages() {
+  $('#pages').innerHTML = S.pages.map((p, i) => i === S.ask
+    ? `<span class="tab ask"><button class="pg" data-a="no">${i + 1}쪽 삭제?</button><button class="yes" data-a="yes">삭제</button><button data-a="no">취소</button></span>`
+    : `<span class="tab${i === S.cur ? ' cur' : ''}"><button class="pg" data-a="go" aria-current="${i === S.cur}">${i + 1}쪽${p.done ? '' : ' …'}</button><button class="x" data-a="ask" aria-label="${i + 1}쪽 삭제">×</button></span>`).join('');
+  [...$('#pages').children].forEach((tab, i) => { tab.title = S.pages[i].name; tab.dataset.i = i; });
+  const any = S.pages.length > 0;
+  $('#drop').hidden = any; cv.hidden = !any;
+  updateDl();
+}
+S.ask = -1;
+$('#pages').addEventListener('click', e => {
+  const a = e.target.dataset.a, tab = e.target.closest('.tab'); if (!a || !tab) return;
+  const i = +tab.dataset.i;
+  if (a === 'go') { closePop(); S.ask = -1; S.cur = i; S.sel = null; renderPages(); if (S.pages[i].done) guessKey(S.pages[i]); draw(); renderList(); }
+  else if (a === 'ask') { S.ask = i; renderPages(); const y = $('#pages').querySelector('.yes'); if (y) y.focus(); }
+  else if (a === 'no') { S.ask = -1; renderPages(); }
+  else if (a === 'yes') removePage(i);
+});
+function removePage(i) {
+  closePop();
+  const [gone] = S.pages.splice(i, 1); gone.removed = true;
+  S.ask = -1;
+  if (S.cur > i || S.cur >= S.pages.length) S.cur--;
+  if (S.cur < 0 && S.pages.length) S.cur = 0;
+  renderPages();
+  if (S.pages.length) { const p = S.pages[S.cur]; if (p.done) guessKey(p); draw(); renderList(); }
+  else { $('#list').innerHTML = '<p class="empty">악보를 열면 찾은 코드가 여기 나옵니다.</p>'; $('#cnt').textContent = ''; $('#keyTxt').textContent = ''; status('', 0); }
+}
+async function addImages(list) {
+  for (const src of list) {
+    let img = src;
+    if (src instanceof Blob) {
+      img = new Image(); img.src = URL.createObjectURL(src);
+      try { await img.decode(); } catch (e) { status('이미지를 열 수 없어요: ' + src.name, 0); continue; }
+    }
+    S.pages.push({name: src.name || '예시 악보', img, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, items: [], done: false});
+  }
+  if (S.cur < 0 || S.cur >= S.pages.length) S.cur = 0;
+  S.cur = Math.max(0, S.pages.length - list.length);
+  renderPages(); draw(); renderList();
+  runOcrQueue();
+}
+$('#openBtn').onclick = () => $('#file').click();
+$('#file').onchange = e => { const f = [...e.target.files].filter(f => f.type.startsWith('image/')); if (f.length) addImages(f); e.target.value = ''; };
+const stage = $('#stage');
+stage.addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('over'); });
+stage.addEventListener('dragleave', () => stage.classList.remove('over'));
+stage.addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('over'); const f = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (f.length) addImages(f); });
+
+/* ---------- OCR (Tesseract.js, runs locally) ---------- */
+const ST = {'loading tesseract core': '인식 엔진 불러오는 중', 'initializing tesseract': '엔진 준비 중', 'loading language traineddata': '글자 데이터 불러오는 중', 'initializing api': '엔진 준비 중', 'recognizing text': '코드 찾는 중'};
+function status(t, p) { $('#status').classList.toggle('on', !!t); $('#stTxt').textContent = t || ''; $('#stBar').style.width = Math.round((p || 0) * 100) + '%'; }
+let curLabel = '', curPass = '', quiet = false;
+async function getWorker() {
+  if (!worker) {
+    const base = new URL('lib/', location.href).href.replace(/\/$/, '');
+    worker = Tesseract.createWorker('eng', 1, {
+      workerPath: base + '/worker-boot.js', corePath: base, langPath: base, gzip: true, cacheMethod: 'none',
+      logger: m => { if (m.status && !quiet) status(curLabel + curPass + (ST[m.status] || m.status), m.progress); }
+    });
+  }
+  return worker;
+}
+function gray(p, sc) {
+  const c = document.createElement('canvas'); c.width = Math.round(p.w * sc); c.height = Math.round(p.h * sc);
+  const x = c.getContext('2d', {willReadFrequently: true}); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.filter = 'grayscale(1) contrast(1.25)'; x.drawImage(p.img, 0, 0, c.width, c.height); x.filter = 'none';
+  return {c, x, img: x.getImageData(0, 0, c.width, c.height).data};
+}
+/* Common OCR slips on chord symbols: lowercase root, "T" for 7, "p" for a flat, a stray dot or letter at the end. */
+function fixChord(raw, loose) {
+  let t = norm((raw || '').replace(/\s+/g, ''));
+  if (!t) return null;
+  if (parse(t)) return t;
+  const R = {c: 'C', d: 'D', e: 'E', f: 'F', g: 'G', a: 'A'};
+  if (t.length > 1) Object.assign(R, {6: 'G', 8: 'B'});   // a lone digit is a measure number, not a chord
+  let u = (R[t[0]] || t[0]) + t.slice(1);
+  u = u.replace(/^([A-G])[pþЬьh](?=[^a-z]|$|m|M|s|d|a)/, '$1b').replace(/^([A-G])[H4](?=m|M|[0-9]|\/|$)/, '$1#')
+       .replace(/(?<=[A-Gm#b])[T?Z](?=[^a-z]|$)/g, '7').replace(/(?<=[b#])S/g, '5').replace(/(?<=[0-9])[Il|](?=[0-9])/g, '1');
+  u = u.replace(/([679])\1/g, '$1');
+  if (parse(u)) return u;
+  if (loose) for (let k = 1; k <= 2 && u.length - k >= 1; k++) { const v = u.slice(0, -k); if (parse(v)) return v; }
+  return null;
+}
+async function ocr(p) {
+  const w = await getWorker();
+  // pick the OCR scale from the staff spacing, so chord letters land near the size Tesseract reads best
+  let sc = Math.max(1, Math.min(3, 2200 / p.w));
+  const g0 = findStaves(gray(p, 1).img, p.w, p.h);
+  if (g0.length) { const g = g0.map(s => s.g).sort((a, b) => a - b)[g0.length >> 1]; sc = Math.max(1, Math.min(4, 24 / g)); }
+  // phones have far less memory for big canvases
+  const cap = (navigator.maxTouchPoints > 0 || (navigator.deviceMemory || 8) <= 4) ? 14e6 : 36e6;
+  if (p.w * p.h * sc * sc > cap) sc = Math.sqrt(cap / (p.w * p.h));
+  const {c, img} = gray(p, sc), W = c.width, H = c.height;
+  const staves = findStaves(img, W, H);
+  p.keySig = readKeySig(img, W, H, staves);
+  const found = [], others = [];
+  const overlaps = b => found.some(f => Math.min(f.x1, b.x1) - Math.max(f.x0, b.x0) > 0 && Math.min(f.y1, b.y1) - Math.max(f.y0, b.y0) > 0);
+  // two page-layout modes catch different lines; keep the union
+  for (const psm of ['11', '6']) {
+    curPass = psm === '11' ? '1/3 ' : '2/3 ';
+    await w.setParameters({tessedit_pageseg_mode: psm});
+    const {data} = await w.recognize(c);
+    let words = data.words || [];
+    if (!words.length) (data.blocks || []).forEach(b => b.paragraphs.forEach(pp => pp.lines.forEach(l => words.push(...l.words))));
+    for (const wd of words) {
+      const b = wd.bbox, t = fixChord(wd.text, false);
+      if (!t) { if (/[A-Za-z가-힣]{2,}/.test(wd.text) && wd.confidence > 40) others.push(b); continue; }
+      if (overlaps(b)) continue;
+      found.push({x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, text: t, on: staves.length > 0 || !(t.length === 1 && wd.confidence < 60)});
+    }
+  }
+  // drop anything sitting on a lyric line or inside a staff
+  const lyr = () => { const k = found.filter(f => !isLyric(f, staves, others, found)); found.length = 0; found.push(...k); };
+  lyr();
+  curPass = '3/3 ';
+  try { await fillGaps(w, c, img, found, staves); } catch (e) { console.warn(e); }
+  lyr();
+  await w.setParameters({tessedit_pageseg_mode: '11'});
+  curPass = '';
+  // cap height from neighbours without descenders, so "Gmaj7" is not drawn bigger than "Em7"
+  const plain = found.filter(f => !/[gjpqy(),]/.test(f.text));
+  for (const f of found) {
+    const h = f.y1 - f.y0, peers = plain.filter(g => Math.abs(g.y0 - f.y0) < h * .5).map(g => g.y1 - g.y0).sort((a, b) => a - b);
+    f.cap = peers.length ? peers[peers.length >> 1] : (/[gjpqy(),]/.test(f.text) ? h * .76 : h);
+  }
+  for (const f of found) p.items.push({id: uid++, x0: f.x0 / sc, y0: f.y0 / sc, x1: f.x1 / sc, y1: f.y1 / sc, cap: f.cap / sc, text: f.text, on: f.on});
+}
+/* Staff = 4-5 evenly spaced long horizontal lines. */
+function findStaves(img, W, H) {
+  const rows = [];
+  for (let y = 0; y < H; y++) { let n = 0; for (let x = 0; x < W; x++) if (img[(y * W + x) * 4] < 190) n++; if (n > W * .35) rows.push(y); }
+  const lines = [];
+  for (const y of rows) { const l = lines[lines.length - 1]; if (l && y - l.y1 <= 1) l.y1 = y; else lines.push({y0: y, y1: y}); }
+  const cs = lines.map(l => (l.y0 + l.y1) / 2), gaps = cs.slice(1).map((c, i) => c - cs[i]).sort((a, b) => a - b);
+  if (gaps.length < 3) return [];
+  const g = gaps[Math.floor(gaps.length * .4)], staves = [];
+  let cur = [0];
+  for (let i = 1; i < cs.length; i++) { if (cs[i] - cs[i - 1] < g * 1.6) cur.push(i); else { if (cur.length >= 4) staves.push(cur); cur = [i]; } }
+  if (cur.length >= 4) staves.push(cur);
+  return staves.map(ix => ({top: cs[ix[0]], bottom: cs[ix[ix.length - 1]], g: (cs[ix[ix.length - 1]] - cs[ix[0]]) / (ix.length - 1), lines: ix.map(i => lines[i])}));
+}
+/* Key signature: after the clef at the start of a staff, count the run of sharps (two upright strokes) or flats (one). */
+function keySigOf(img, W, H, st) {
+  const g = st.g, D = (x, y) => img[(y * W + x) * 4] < 170, L0 = st.lines[0], ly = Math.round((L0.y0 + L0.y1) / 2);
+  let xs = -1;
+  for (let x = 0; x < W - 5 * g && xs < 0; x++) { let ok = true; for (let k = 0; k < 4 * g; k += 2) if (!D(Math.round(x + k), ly)) { ok = false; break; } if (ok) xs = x; }
+  if (xs < 0) return null;
+  const x0 = xs, x1 = Math.min(W - 1, Math.round(xs + 18 * g)), y0 = Math.max(0, Math.round(st.top - 2.6 * g)), y1 = Math.min(H - 1, Math.round(st.bottom + 2.6 * g));
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, m = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = D(x0 + x, y0 + y) ? 1 : 0;
+  for (const L of st.lines) {               // erase staff lines where nothing crosses them
+    const a = L.y0 - y0 - 2, b = L.y1 - y0 + 2;
+    for (let x = 0; x < w; x++) if (!(a >= 0 && m[a * w + x]) && !(b < h && m[b * w + x])) for (let y = L.y0 - y0 - 1; y <= L.y1 - y0 + 1; y++) if (y >= 0 && y < h) m[y * w + x] = 0;
+  }
+  const lab = new Int32Array(w * h), comps = [];
+  for (let i = 0; i < w * h; i++) {
+    if (!m[i] || lab[i]) continue;
+    const c = {x0: 1e9, y0: 1e9, x1: -1, y1: -1, n: 0}, stack = [i]; lab[i] = comps.length + 1;
+    while (stack.length) {
+      const j = stack.pop(), x = j % w, y = (j / w) | 0; c.n++;
+      if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const k = Y * w + X; if (m[k] && !lab[k]) { lab[k] = comps.length + 1; stack.push(k); } }
+    }
+    if (c.n >= g * g * .08) comps.push(c); else comps.push(null);
+  }
+  const cols = [];
+  for (const c of comps.filter(Boolean).sort((a, b) => a.x0 - b.x0)) {
+    const o = cols.find(k => Math.min(k.x1, c.x1) - Math.max(k.x0, c.x0) >= .5 * Math.min(k.x1 - k.x0 + 1, c.x1 - c.x0 + 1) && Math.max(k.y0, c.y0) - Math.min(k.y1, c.y1) < g);
+    if (o) { o.x0 = Math.min(o.x0, c.x0); o.x1 = Math.max(o.x1, c.x1); o.y0 = Math.min(o.y0, c.y0); o.y1 = Math.max(o.y1, c.y1); } else cols.push({...c});
+  }
+  cols.sort((a, b) => a.x0 - b.x0);
+  const strokes = c => {               // upright strokes taller than half the glyph
+    const ch = c.y1 - c.y0 + 1; let n = 0, prev = false;
+    for (let x = c.x0; x <= c.x1; x++) { let run = 0, best = 0; for (let y = c.y0; y <= c.y1; y++) { if (m[y * w + x]) { run++; if (run > best) best = run; } else run = 0; } const on = best >= ch * .55; if (on && !prev) n++; prev = on; }
+    return n;
+  };
+  let state = 0, end = 0, type = null, n = 0, prevY = 0;
+  const mid = (st.top + st.bottom) / 2 - y0, onStaff = c => c.y0 < mid && c.y1 > mid;
+  for (const c of cols) {
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1;
+    if (state === 0) {
+      if (cw < .45 * g && ch > 3.5 * g) continue;                     // system barline / brace edge
+      if (!onStaff(c)) continue;                                        // chord text or a number above the staff
+      if (ch >= 2.8 * g && cw >= 1.2 * g && c.x0 < 4 * g) { state = 1; end = c.x1; continue; }
+      if (c.x0 > 5 * g) return null; continue;
+    }
+    if (state === 1 && cw < .8 * g && ch < .8 * g && c.x0 - end < 1.2 * g) { end = Math.max(end, c.x1); continue; }  // bass-clef dots
+    if ((c.y0 + c.y1) / 2 < mid - 3.2 * g || (c.y0 + c.y1) / 2 > mid + 3.2 * g) continue;   // above/below the staff: not part of the signature
+    state = 2;
+    if (c.x0 - end > 1.8 * g || ch < 1.6 * g || ch > 3.8 * g || cw < .35 * g || cw > 1.7 * g) break;
+    const k = strokes(c), t = k === 1 ? 'b' : k === 2 ? '#' : null, cy = (c.y0 + c.y1) / 2;
+    if (!t || (type && t !== type)) break;
+    // key signatures climb in a fixed zigzag (F C G D A E B / B E A D G C F); an accidental off that path belongs to a note
+    if (n && Math.abs((cy - prevY) / g - (t === '#' ? [1.5, -2, 1.5, 1.5, -2, 1.5] : [-1.5, 2, -1.5, 2, -1.5, 2])[n - 1]) > .5) break;
+    type = t; n++; end = c.x1; prevY = cy; if (n === 7) break;
+  }
+  if (state) st.xe = x0 + end;
+  return state ? {type: n ? type : '', n} : null;
+}
+function readKeySig(img, W, H, staves) {
+  const votes = {};
+  for (const st of staves.slice(0, 6)) { const r = keySigOf(img, W, H, st); if (r) { const k = r.type + r.n; votes[k] = (votes[k] || 0) + 1; } }
+  const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+  return best ? {type: best[0][0] === '#' || best[0][0] === 'b' ? best[0][0] : '', n: parseInt(best[0].replace(/^[#b]/, ''))} : null;
+}
+/* Chords sit just above a staff; lyrics sit just below one. Lines full of ordinary words are lyrics too. */
+function isLyric(f, staves, others, found) {
+  if (staves.length) {
+    let above = null, below = null;
+    for (const st of staves) {
+      if (f.y1 > st.top && f.y0 < st.bottom) return true;            // inside a staff: not a chord symbol
+      if (st.bottom <= f.y0 && (!above || st.bottom > above.bottom)) above = st;
+      if (st.top >= f.y1 && (!below || st.top < below.top)) below = st;
+    }
+    if (above && (!below || f.y0 - above.bottom < below.top - f.y1)) return true;
+    if (below && below.xe && f.x1 < below.xe) return true;          // over the clef / key signature: measure numbers, clef tops
+  }
+  const h = f.y1 - f.y0, cy = (f.y0 + f.y1) / 2, same = b => Math.abs((b.y0 + b.y1) / 2 - cy) < h * .6;
+  const words = others.filter(same).length, chords = found.filter(same).length;
+  return words >= 2 && words > chords;
+}
+/* Second pass: Tesseract often misses lone letters such as "C" or "F".
+   On each line where chords were found, split the ink into word-sized pieces and read the ones not yet found. */
+async function fillGaps(w, c, img, found, staves) {
+  if (!found.length) return;
+  const W = c.width;
+  const dark = (px, py) => img[(py * W + px) * 4] < 140;
+  const bands = [];
+  for (const f of [...found].sort((a, b) => a.y0 - b.y0)) {
+    const h = f.y1 - f.y0, cy = (f.y0 + f.y1) / 2;
+    const b = bands.find(b => Math.abs(b.cy - cy) < Math.max(b.h, h) * .6);
+    if (b) { b.y0 = Math.min(b.y0, f.y0); b.y1 = Math.max(b.y1, f.y1); b.items.push(f); b.hs.push(h); }
+    else bands.push({cy, h, y0: f.y0, y1: f.y1, items: [f], hs: [h]});
+  }
+  // chords sit at a steady height above each staff: scan that strip on every staff, even where pass 1 found nothing
+  if (staves.length) {
+    const offs = [], hs = [];
+    for (const f of found) { const st = staves.find(st => st.top >= f.y1 && st.top - f.y1 < st.g * 8); if (st) { offs.push((st.top - f.y1) / st.g); hs.push((f.y1 - f.y0) / st.g); } }
+    if (offs.length) {
+      const med = a => a.sort((p, q) => p - q)[a.length >> 1], off = med(offs), hh = med(hs);
+      for (const st of staves) {
+        const y1 = st.top - (off - .45) * st.g, y0 = st.top - (off + hh + .45) * st.g;
+        if (y0 < 0 || bands.some(b => b.y0 < y1 && b.y1 > y0)) continue;
+        bands.push({cy: (y0 + y1) / 2, h: hh * st.g, y0: y0 + .35 * st.g, y1: y1 - .35 * st.g, items: [], hs: [hh * st.g]});
+      }
+    }
+  }
+  const cand = [];
+  for (const b of bands) {
+    const h = b.hs.sort((p, q) => p - q)[b.hs.length >> 1], y0 = Math.max(0, Math.round(b.y0 - h * .1)), y1 = Math.min(c.height - 1, Math.round(b.y1 + h * .1));
+    const col = new Uint8Array(W);
+    for (let px = 0; px < W; px++) for (let py = y0; py <= y1; py++) if (dark(px, py)) { col[px] = 1; break; }
+    const gap = h * .45; let s = -1, last = -1;
+    const flush = () => { if (s >= 0) cand.push({b, h, x0: s, x1: last, y0, y1}); };
+    for (let px = 0; px < W; px++) if (col[px]) { if (s < 0) s = px; else if (px - last > gap) { flush(); s = px; } last = px; }
+    flush();
+  }
+  const todo = cand.filter(k => {
+    if (k.x1 - k.x0 < k.h * .25 || k.x1 - k.x0 > k.h * 8) return false;
+    const hit = found.filter(f => k.x1 >= f.x0 - 2 && k.x0 <= f.x1 + 2 && k.y1 >= f.y0 - 2 && k.y0 <= f.y1 + 2);
+    if (hit.length > 1) return false;
+    if (hit.length === 1) { const f = hit[0]; if (k.x1 - f.x1 < k.h * .5 && f.x0 - k.x0 < k.h * .5) return false; k.grow = f; }
+    let t = 1e9, bt = -1;
+    for (let py = k.y0; py <= k.y1; py++) for (let px = k.x0; px <= k.x1; px++) if (dark(px, py)) { t = Math.min(t, py); bt = Math.max(bt, py); }
+    if (bt - t < k.h * .5) return false;
+    k.y0 = t; k.y1 = bt; return true;
+  }).slice(0, 120);
+  if (!todo.length) return;
+  await w.setParameters({tessedit_pageseg_mode: '7'});
+  for (let i = 0; i < todo.length; i++) {
+    const k = todo[i], bw = k.x1 - k.x0 + 1, bh = k.y1 - k.y0 + 1, f = 56 / bh, pad = 30;
+    const cc = document.createElement('canvas'); cc.width = Math.round(bw * f + pad * 2); cc.height = Math.round(bh * f + pad * 2);
+    const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height);
+    g.drawImage(c, k.x0, k.y0, bw, bh, pad, pad, bw * f, bh * f);
+    status(curLabel + curPass + '한 글자 코드 확인 중', i / todo.length);
+    const {data} = await w.recognize(cc);
+    let t = fixChord(data.text, true);
+    if (!t) { const r = norm(data.text.replace(/\s+/g, '')); if (bw <= k.h * 1.15 && /^[A-Ga-g]/.test(r)) t = r.charAt(0).toUpperCase(); else continue; }
+    if (k.grow) { if (t.length > k.grow.text.length && t.startsWith(k.grow.text.slice(0, 1))) Object.assign(k.grow, {x0: Math.min(k.x0, k.grow.x0), x1: Math.max(k.x1, k.grow.x1), y0: Math.min(k.y0, k.grow.y0), y1: Math.max(k.y1, k.grow.y1), text: t}); continue; }
+    found.push({x0: k.x0, y0: k.y0, x1: k.x1, y1: k.y1, text: t, on: true});
+  }
+}
+async function runOcrQueue() {
+  if (busy) return; busy = true;
+  try {
+    for (let p; (p = S.pages.find(q => !q.done)); ) {
+      const i = S.pages.indexOf(p);
+      curLabel = S.pages.length > 1 ? `${i + 1}쪽 · ` : '';
+      try { await ocr(p); } catch (err) { console.error(err); status('인식 엔진을 불러오지 못했어요. 페이지를 새로 고쳐 다시 시도하거나, 악보의 코드를 눌러 하나씩 추가하세요.', 0); p.done = true; renderPages(); renderList(); busy = false; return; }
+      p.done = true; p.spot = null;
+      if (p.removed) continue;
+      if (S.pages.indexOf(p) === S.cur) guessKey(p);
+      renderPages(); draw(); renderList();
+    }
+    status('', 0);
+  } finally { busy = false; }
+}
+const SIG_MAJ = {'#': ['C','G','D','A','E','B','F#','Db'], 'b': ['C','F','Bb','Eb','Ab','Db','Gb','B'], '': ['C']};
+const REL_MIN = {C:'Am',G:'Em',D:'Bm',A:'F#m',E:'C#m',B:'G#m','F#':'D#m',Db:'Bbm',F:'Dm',Bb:'Gm',Eb:'Cm',Ab:'Fm',Gb:'Ebm'};
+function guessKey(p) {
+  const ch = p.items.filter(i => i.on && parse(i.text)).sort(sortItems);
+  const isMinorTonic = (it, pc) => { if (!it) return false; const t = norm(it.text), c = parse(t); return c && c.r === pc && /^m(?!aj|a)/i.test(c.q) && !/^M/.test(c.q); };
+  const isMajorTonic = (it, pc) => { if (!it) return false; const c = parse(norm(it.text)); return c && c.r === pc && !/^m(?!aj|a)/.test(c.q); };
+  let id = null, msg = '';
+  if (p.keySig) {
+    const maj = SIG_MAJ[p.keySig.type][p.keySig.n] || 'C', min = REL_MIN[maj], mpc = keyPc(min), first = ch[0], last = ch[ch.length - 1];
+    const minor = isMinorTonic(last, mpc) || (isMinorTonic(first, mpc) && !isMajorTonic(last, keyPc(maj)));
+    id = minor ? min : maj;
+    msg = `조표 ${p.keySig.n ? (p.keySig.type === '#' ? '♯' : '♭') + p.keySig.n + '개' : '없음'}를 읽어 ${id}${minor ? ' 단조' : ' 장조'}로 맞췄어요` + (ch.length ? (minor ? ' (마지막 코드가 단조 으뜸화음).' : '.') : '.');
+  } else if (ch.length) {
+    const m = /^([A-G][#b]?)(m(?!aj|a))?/.exec(norm(ch[ch.length - 1].text));
+    id = m[1] + (m[2] ? 'm' : '');
+    msg = '조표를 찾지 못해 마지막 코드로 키를 추정했어요. 틀리면 원래 키를 직접 고르세요.';
+  }
+  if (id) {
+    const k = KEYS.find(k => k.id === id) || KEYS.find(k => keyPc(k.id) === keyPc(id) && k.id.endsWith('m') === id.endsWith('m'));
+    if (k && S.from === S.to) { S.from = k.id; S.to = k.id; }
+  }
+  $('#keyTxt').textContent = msg;
+  syncKeys();
+}
+
+/* ---------- sample lead sheet ---------- */
+$('#sampleBtn').onclick = async () => {
+  const c = document.createElement('canvas'); c.width = 1700; c.height = 1000;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1700, 1000);
+  x.fillStyle = '#111'; x.font = '700 44px Georgia,serif'; x.textAlign = 'center'; x.fillText('Sample Lead Sheet', 850, 80); x.textAlign = 'left';
+  const rows = [['C', 'Am7', 'Dm7', 'G7'], ['Fmaj7', 'Em7', 'A7', 'Dm7'], ['Bb7', 'Ebmaj7', 'Dm7', 'G7sus4'], ['C/E', 'F', 'G7', 'C']];
+  rows.forEach((r, i) => {
+    const top = 210 + i * 200; x.strokeStyle = '#222'; x.lineWidth = 2;
+    for (let l = 0; l < 5; l++) { x.beginPath(); x.moveTo(100, top + l * 18); x.lineTo(1600, top + l * 18); x.stroke(); }
+    for (let b = 0; b <= 4; b++) { x.beginPath(); x.moveTo(100 + b * 375, top); x.lineTo(100 + b * 375, top + 72); x.stroke(); }
+    x.font = '700 40px Arial,sans-serif'; x.fillStyle = '#111';
+    r.forEach((ch, j) => x.fillText(ch, 125 + j * 375, top - 28));
+    x.font = '400 30px Georgia,serif';
+    ['Am I alone tonight', 'A road that leads me home', 'Be still and Em-brace', 'C the dawn, G the day'][i].split(' ').forEach((wd, j, a) => x.fillText(wd, 130 + j * (1400 / a.length), top + 118));
+    // a high note whose stem rises next to the first chord
+    if (i !== 1) { x.fillStyle = '#111'; x.beginPath(); x.ellipse(215, top - 9, 11, 8, -.4, 0, Math.PI * 2); x.fill();
+    x.fillRect(224, top - 70, 3, 62); x.fillRect(200, top - 1, 32, 2); }
+    for (let n = 0; n < 4; n++) for (let q = 0; q < 4; q++) { x.beginPath(); x.ellipse(150 + n * 375 + q * 80, top + 54 - ((n + q + i) % 4) * 9, 11, 8, -.4, 0, Math.PI * 2); x.fill(); }
+  });
+  const img = new Image(); img.src = c.toDataURL('image/png'); await img.decode();
+  img.name = '예시 악보';
+  addImages([Object.assign(img, {})]);
+};
+
+/* ---------- downloads ---------- */
+function updateDl() {
+  const has = S.pages.length > 0;
+  $('#pngBtn').disabled = !has || !DL; $('#pdfBtn').disabled = !has || !DL || !window.jspdf;
+  $('#dlNote').textContent = !has ? '저장 버튼은 악보를 연 뒤에 켜집니다.' : DL ? `파일 이름에 키(${S.to})${capoN() ? '와 카포 위치' : ''}가 붙습니다.` : '이 화면에서는 파일 저장을 쓸 수 없어요. 결과 이미지를 우클릭(휴대폰은 길게 누르기)해 저장하세요.';
+}
+try { window.claude && window.claude.use('downloads').then(d => { DL = d; updateDl(); }).catch(() => {}); } catch (e) {}
+// outside Claude (e.g. GitHub Pages) a plain browser download works
+if (!window.claude) DL = {save: async ({filename, data}) => {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data])), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return {status: 'saved'};
+}};
+const tag = () => '_' + S.to + (capoN() ? '_capo' + capoN() : '');
+const baseName = p => (p.name || 'score').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]/gu, '') || 'score';
+function off(p) { const c = document.createElement('canvas'); c.width = p.w; c.height = p.h + topOf(p); paint(c.getContext('2d'), p, 'res', false); return c; }
+async function save(name, data) {
+  try { await DL.save({filename: name, data}); $('#dlNote').textContent = name + ' 저장을 요청했어요.'; }
+  catch (e) { $('#dlNote').textContent = e && e.code === 'declined' ? '저장을 취소했어요.' : e && e.code === 'host_unavailable' ? '이 앱에서는 파일 저장이 안 돼요. 휴대폰의 Chrome 브라우저에서 claude.ai로 이 페이지를 열어 저장하세요.' : '저장하지 못했어요 (' + (e && e.code || '오류') + ').'; }
+}
+$('#pngBtn').onclick = () => {
+  const p = S.pages[S.cur]; if (!p || !DL) return;
+  off(p).toBlob(b => save(`${baseName(p)}${tag()}.png`, b), 'image/png');
+};
+$('#pdfBtn').onclick = async () => {
+  if (!S.pages.length || !DL || !window.jspdf) return;
+  const {jsPDF} = window.jspdf; let doc = null;
+  for (const p of S.pages) {
+    const oc = off(p), W = oc.width * .75, H = oc.height * .75, o = W > H ? 'l' : 'p';
+    if (!doc) doc = new jsPDF({unit: 'pt', format: [W, H], orientation: o}); else doc.addPage([W, H], o);
+    doc.addImage(oc.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, W, H);
+  }
+  await save(`${baseName(S.pages[0])}${tag()}.pdf`, doc.output('blob'));
+};
+
+syncKeys();
+}
+</script>
+</body>
+</html>
