@@ -226,9 +226,11 @@ const FLATKEYS = new Set(['F','Bb','Eb','Ab','Db','Gb','Dm','Gm','Cm','Fm','Bbm'
 const KEYS = [...MAJ.map(k => ({id:k, label:k + ' 장조'})), ...MIN.map(k => ({id:k + 'm', label:k + 'm 단조'}))];
 const pcOf = (l, a) => (PC[l] + (a === '#' ? 1 : a === 'b' ? -1 : 0) + 12) % 12;
 const keyPc = id => { const m = /^([A-G])([#b]?)/.exec(id); return pcOf(m[1], m[2]); };
-const RX = /^([A-G])([#b]?)((?:maj|Maj|MAJ|ma|Ma|min|Min|mi|dim|aug|sus|add|alt|omit|no|m|M|[0-9]|[#b+\-ø°oΔ()^,])*)(?:\/([A-G])([#b]?))?$/;
-const norm = t => (t || '').replace(/♯/g, '#').replace(/♭/g, 'b').replace(/[–—]/g, '-').replace(/^[|:.,'"`]+|[|:.,'"`]+$/g, '').trim().replace(/^([A-G][#b]?[^/IlL|]*)[Il|]([A-G][#b]?)$/, '$1/$2').replace(/([679])\1/g, '$1');
-const parse = t => { const m = RX.exec(norm(t)); return m ? {r: pcOf(m[1], m[2]), q: m[3], b: m[4] ? pcOf(m[4], m[5]) : null} : null; };
+const Q = '((?:maj|Maj|MAJ|ma|Ma|min|Min|mi|dim|aug|sus|add|alt|omit|no|m|M|[0-9]|[#b+\\-ø°oΔ()^,])*)';
+// "C", "C/E", "/E" (bass only) and "D/C7" (whatever follows the slash is read as a chord too)
+const RX = new RegExp('^(?:([A-G])([#b]?)' + Q + ')?(?:\\/([A-G])([#b]?)' + Q + ')?$');
+const norm = t => (t || '').replace(/[／⁄∕]/g, '/').replace(/♯/g, '#').replace(/♭/g, 'b').replace(/[–—]/g, '-').replace(/^[|:.,'"`]+|[|:.,'"`]+$/g, '').trim().replace(/^([A-G][#b]?[^/IlL|]*)[Il|]([A-G][#b]?)$/, '$1/$2').replace(/([679])\1/g, '$1');
+const parse = t => { const n = norm(t), m = n && RX.exec(n); return m && (m[1] || m[4]) ? {r: m[1] ? pcOf(m[1], m[2]) : null, q: m[3] || '', b: m[4] ? pcOf(m[4], m[5]) : null, bq: m[6] || ''} : null; };
 
 const S = {pages: [], cur: -1, view: 'res', adding: false, sel: null, from: 'C', to: 'C', font: 'sans', size: 1, ink: '#111111', erase: '#ffffff', capo: 'auto', capoShow: true};
 let uid = 1, worker = null, DL = null, busy = false;
@@ -249,11 +251,11 @@ const soundShift = () => (keyPc(S.to) - keyPc(S.from) + 12) % 12;
 const SHARPKEYS = new Set(['G','D','A','E','B','F#','Em','Bm','F#m','C#m','G#m','D#m']);
 function tr(t) {
   const c = parse(t); if (!c) return null;
-  const s = shift(), acc = /^[A-G]b/.test(norm(t)) ? 'b' : /^[A-G]#/.test(norm(t)) ? '#' : '';
+  const s = shift(), acc = /^\/?[A-G]b/.test(norm(t)) ? 'b' : /^\/?[A-G]#/.test(norm(t)) ? '#' : '';
   // key signature decides; in C / Am keep the chord's own accidental (Bb stays Bb, not A#)
   const k = outKey(), flat = FLATKEYS.has(k) || (!SHARPKEYS.has(k) && acc !== '#');
   const N = flat ? FL : SH;
-  return N[(c.r + s) % 12] + c.q + (c.b !== null ? '/' + N[(c.b + s) % 12] : '');
+  return (c.r !== null ? N[(c.r + s) % 12] + c.q : '') + (c.b !== null ? '/' + N[(c.b + s) % 12] + c.bq : '');
 }
 const FONTS = {sans: '700 {s}px "Helvetica Neue",Arial,sans-serif', serif: '700 {s}px "Times New Roman",Georgia,serif', cond: '700 {s}px "Arial Narrow","Roboto Condensed",Arial,sans-serif'};
 
@@ -503,7 +505,7 @@ function askText(p, it, guess, isNew) {
   const done = keep => {
     const t = norm(inp.value);
     if (keep && parse(t)) { it.text = t; it.on = true; if (isNew) p.items.push(it); it.free = null; closePop(); return; }
-    if (keep) { inp.style.borderColor = 'var(--bad)'; pop.querySelector('p').textContent = '코드로 읽히지 않아요. 예: Am7, F#m7b5, C/E'; inp.focus(); return; }
+    if (keep) { inp.style.borderColor = 'var(--bad)'; pop.querySelector('p').textContent = '코드로 읽히지 않아요. 예: Am7, F#m7b5, C/E, /G'; inp.focus(); return; }
     closePop();
   };
   pop.onclick = e => { const a = e.target.dataset.a; if (a) done(a === 'ok'); };
@@ -548,7 +550,7 @@ function newItem(p, b) {
 function typeBox(p, b, msg) {
   const it = newItem(p, b);
   askText(p, it, '', true);
-  pop.querySelector('p').textContent = msg || '이 자리에 넣을 코드를 입력하세요. 예: Am7, F#m7b5, C/E';
+  pop.querySelector('p').textContent = msg || '이 자리에 넣을 코드를 입력하세요. 예: Am7, F#m7b5, C/E, /G';
 }
 function typeAt(p, q) {
   let b = patchAt(p, q);
@@ -861,7 +863,7 @@ async function runOcrQueue() {
 const SIG_MAJ = {'#': ['C','G','D','A','E','B','F#','Db'], 'b': ['C','F','Bb','Eb','Ab','Db','Gb','B'], '': ['C']};
 const REL_MIN = {C:'Am',G:'Em',D:'Bm',A:'F#m',E:'C#m',B:'G#m','F#':'D#m',Db:'Bbm',F:'Dm',Bb:'Gm',Eb:'Cm',Ab:'Fm',Gb:'Ebm'};
 function guessKey(p) {
-  const ch = p.items.filter(i => i.on && parse(i.text)).sort(sortItems);
+  const ch = p.items.filter(i => i.on && parse(i.text) && parse(i.text).r !== null).sort(sortItems);
   const isMinorTonic = (it, pc) => { if (!it) return false; const t = norm(it.text), c = parse(t); return c && c.r === pc && /^m(?!aj|a)/i.test(c.q) && !/^M/.test(c.q); };
   const isMajorTonic = (it, pc) => { if (!it) return false; const c = parse(norm(it.text)); return c && c.r === pc && !/^m(?!aj|a)/.test(c.q); };
   let id = null, msg = '';
