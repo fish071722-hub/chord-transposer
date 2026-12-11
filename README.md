@@ -5,6 +5,7 @@
 
 ![전조 결과 화면](screenshot.jpg)
 
+▶ 바로 쓰기: https://fish071722-hub.github.io/chord-transposer/  
 ▶ 사용설명 영상: [tutorial.mp4](tutorial.mp4)
 
 ## 기능
